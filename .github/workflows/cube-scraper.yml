@@ -1,0 +1,38 @@
+name: 生意需求單每日爬取
+
+on:
+  schedule:
+    # 每天台灣時間早上 8:00（UTC 00:00）
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 安裝依賴
+        run: npm ci
+
+      - name: 執行爬蟲
+        env:
+          CUBE_USERNAME: ${{ secrets.CUBE_USERNAME }}
+          CUBE_PASSWORD: ${{ secrets.CUBE_PASSWORD }}
+          CUBE_FILTER: ${{ secrets.CUBE_FILTER || '邱雅雯' }}
+          MAIL_TO: ${{ secrets.CUBE_MAIL_TO }}
+          MAIL_FROM: ${{ secrets.CUBE_MAIL_FROM }}
+          MAIL_PASSWORD: ${{ secrets.CUBE_MAIL_PASSWORD }}
+        run: node scraper.mjs
+
+      - name: 上傳 CSV 為 artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cube-csv-${{ github.run_number }}
+          path: output/*.csv
+          retention-days: 30
