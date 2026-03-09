@@ -1,4 +1,4 @@
-name: 生意需求單每日爬取
+name: 生意需求流程表每日爬取
 
 on:
   schedule:
@@ -21,9 +21,9 @@ jobs:
 
       - name: 執行爬蟲
         env:
-          CUBE_USERNAME: ${{ secrets.CUBE_USERNAME }}
-          CUBE_PASSWORD: ${{ secrets.CUBE_PASSWORD }}
-          CUBE_FILTER: ${{ secrets.CUBE_FILTER || '邱雅雯' }}
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          FEISHU_MARKET: ${{ secrets.FEISHU_MARKET || '台湾' }}
           MAIL_TO: ${{ secrets.CUBE_MAIL_TO }}
           MAIL_FROM: ${{ secrets.CUBE_MAIL_FROM }}
           MAIL_PASSWORD: ${{ secrets.CUBE_MAIL_PASSWORD }}
@@ -33,6 +33,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cube-csv-${{ github.run_number }}
-          path: output/*.csv
+          name: feishu-csv-${{ github.run_number }}
+          path: output/*.xlsx
           retention-days: 30
