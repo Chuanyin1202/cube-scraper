@@ -1,5 +1,5 @@
 {
-  "name": "cube-scraper",
+  "name": "feishu-scraper",
   "private": true,
   "type": "module",
   "dependencies": {

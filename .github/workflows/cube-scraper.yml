@@ -29,10 +29,10 @@ jobs:
           MAIL_PASSWORD: ${{ secrets.CUBE_MAIL_PASSWORD }}
         run: node scraper.mjs
 
-      - name: 上傳 CSV 為 artifact
+      - name: 上傳 Excel 為 artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: feishu-csv-${{ github.run_number }}
+          name: feishu-xlsx-${{ github.run_number }}
           path: output/*.xlsx
           retention-days: 30
