@@ -2,8 +2,8 @@ name: 生意需求流程表每日爬取
 
 on:
   schedule:
-    # 每週三、五台灣時間早上 8:00（UTC 00:00）
-    - cron: "0 0 * * 3,5"
+    # 每週一台灣時間早上 8:00（UTC 00:00）
+    - cron: "0 0 * * 1"
   workflow_dispatch:
 
 jobs:
