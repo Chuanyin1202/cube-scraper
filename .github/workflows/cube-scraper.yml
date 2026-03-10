@@ -2,8 +2,8 @@ name: 生意需求流程表每日爬取
 
 on:
   schedule:
-    # 每週一台灣時間早上 8:00（UTC 00:00）
-    - cron: "0 0 * * 1"
+    # 每週一、三台灣時間早上 8:00（UTC 00:00）
+    - cron: "0 0 * * 1,3"
   workflow_dispatch:
 
 jobs:
@@ -24,7 +24,7 @@ jobs:
           FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
           FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
           FEISHU_MARKET: ${{ secrets.FEISHU_MARKET || '台湾' }}
-          MAIL_TO: ${{ secrets.CUBE_MAIL_TO }}
+          MAIL_TO: "eiko-chen@rotechnic.com, carmen-cheng@rotechnic.com, michell-chiu@umail.hinet.net"
           MAIL_FROM: ${{ secrets.CUBE_MAIL_FROM }}
           MAIL_PASSWORD: ${{ secrets.CUBE_MAIL_PASSWORD }}
         run: node scraper.mjs
