@@ -66,22 +66,38 @@ async function fetchAllRecords(token) {
   return allRecords;
 }
 
-// ─── Sheet: 讀取生意需求單資料 ───
+// ─── Sheet: 偵測表單格式（v1 舊版 / v2026 新版） ───
+async function detectSheetFormat(token, sheetToken) {
+  const headers = { Authorization: `Bearer ${token}` };
+  try {
+    const resp = await fetch(
+      `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("PHwpV0!A1:A1")}`,
+      { headers }
+    );
+    const json = await resp.json();
+    if (json.code === 0 && json.data?.valueRange?.values?.[0]?.[0]) {
+      const val = json.data.valueRange.values[0][0];
+      const text = typeof val === "object" ? JSON.stringify(val) : String(val);
+      if (text.includes("2026")) return "v2026";
+    }
+  } catch {}
+  return "v1";
+}
+
+// ─── Sheet: 讀取生意需求單資料（自動偵測新舊格式） ───
 async function readSheetData(token, sheetToken) {
   const headers = { Authorization: `Bearer ${token}` };
   const result = {
-    生意需求单号: "",
-    终端客户: "",
-    申请人: "",
-    产业: "",
-    产品型号: "",
-    样品数量: "",
-    是否收费: "",
-    "收件人/电话/地址": "",
+    生意需求单号: "", 终端客户: "", 申请人: "", 产业: "",
+    产品型号: "", 样品数量: "", 是否收费: "", "收件人/电话/地址": "",
+    // 新格式欄位（舊格式留空）
+    申请日期: "", 产品系列: "", IP等级: "", 额定转速: "",
   };
 
   try {
-    // 讀系統表: 取得 申请人、终端客户、产业、产品型号
+    const format = await detectSheetFormat(token, sheetToken);
+
+    // 系統表 sgbEzf — 新舊格式共用，欄位位置一致
     const sysResp = await fetch(
       `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("sgbEzf!A1:J10")}`,
       { headers }
@@ -89,34 +105,65 @@ async function readSheetData(token, sheetToken) {
     const sysJson = await sysResp.json();
     if (sysJson.code === 0 && sysJson.data?.valueRange?.values) {
       const rows = sysJson.data.valueRange.values;
-      // Row 4 (index 3): B=项目启动编码, F=产品型号, H=申请人
+      // Row 4 (index 3): B=生意需求单号, F=产品型号, H=申请人
       if (rows[3]) {
         result.生意需求单号 = cellStr(rows[3][1]);
         result.产品型号 = cellStr(rows[3][5]);
         result.申请人 = cellStr(rows[3][7]);
+      }
+      // Row 5 (index 4): H=产品系列（新格式才有值）
+      if (rows[4]) {
+        result.产品系列 = cellStr(rows[4][7]);
       }
       // Row 6 (index 5): D=终端客户, F=产业
       if (rows[5]) {
         result.终端客户 = cellStr(rows[5][3]);
         result.产业 = cellStr(rows[5][5]);
       }
+      // Row 7 (index 6): H=申请日期（新格式才有值）
+      if (rows[6]) {
+        result.申请日期 = cellStr(rows[6][7]);
+      }
     }
 
-    // 讀主表: 样品数量(Row11 ColZ)、是否收费(Row11 ColAH)、收件人(Row16 ColI)
-    const mainResp = await fetch(
-      `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("PHwpV0!A11:AH16")}`,
-      { headers }
-    );
-    const mainJson = await mainResp.json();
-    if (mainJson.code === 0 && mainJson.data?.valueRange?.values) {
-      const rows = mainJson.data.valueRange.values;
-      // Row 11 (index 0): Col Z(25) = 样品数量, Col AH(33) = 是否收费
-      if (rows[0]) {
-        result.样品数量 = cellStr(rows[0][25]);
-        result.是否收费 = cellStr(rows[0][33]);
+    if (format === "v2026") {
+      // 新格式主表: PHwpV0 Row 13-20
+      const mainResp = await fetch(
+        `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("PHwpV0!A13:Q20")}`,
+        { headers }
+      );
+      const mainJson = await mainResp.json();
+      if (mainJson.code === 0 && mainJson.data?.valueRange?.values) {
+        const rows = mainJson.data.valueRange.values;
+        // Row 13 (index 0): Col Q(16) = IP等级
+        if (rows[0]) result.IP等级 = cellStr(rows[0][16]);
+        // Row 14 (index 1): Col Q(16) = 样品数量
+        if (rows[1]) result.样品数量 = cellStr(rows[1][16]);
+        // Row 17 (index 4): Col Q(16) = 是否收费, Col E(4) = 收件人
+        if (rows[4]) {
+          result.是否收费 = cellStr(rows[4][16]);
+          result["收件人/电话/地址"] = cellStr(rows[4][4]);
+        }
+        // Row 19 (index 6): Col E(4) = 额定转速
+        if (rows[6]) result.额定转速 = cellStr(rows[6][4]);
       }
-      // Row 16 (index 5): Col I(8) = 收件人/电话/地址
-      if (rows[5]) result["收件人/电话/地址"] = cellStr(rows[5][8]);
+    } else {
+      // 舊格式主表: PHwpV0 Row 11-16
+      const mainResp = await fetch(
+        `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("PHwpV0!A11:AH16")}`,
+        { headers }
+      );
+      const mainJson = await mainResp.json();
+      if (mainJson.code === 0 && mainJson.data?.valueRange?.values) {
+        const rows = mainJson.data.valueRange.values;
+        // Row 11 (index 0): Col Z(25) = 样品数量, Col AH(33) = 是否收费
+        if (rows[0]) {
+          result.样品数量 = cellStr(rows[0][25]);
+          result.是否收费 = cellStr(rows[0][33]);
+        }
+        // Row 16 (index 5): Col I(8) = 收件人/电话/地址
+        if (rows[5]) result["收件人/电话/地址"] = cellStr(rows[5][8]);
+      }
     }
   } catch (err) {
     console.warn(`  讀取 sheet ${sheetToken} 失敗: ${err.message}`);
@@ -154,36 +201,54 @@ function sleep(ms) {
 
 // ─── Excel 輸出 ───
 const COLUMNS = [
-  { key: "項目啟動編碼", width: 20 },
-  { key: "立項時間", width: 12 },
-  { key: "市場", width: 10 },
-  { key: "生意需求單(連結)", width: 30 },
-  { key: "生意需求單號", width: 20 },
-  { key: "終端客戶", width: 16 },
-  { key: "申請人", width: 10 },
-  { key: "產業", width: 10 },
-  { key: "產品型號", width: 20 },
-  { key: "樣品數量", width: 10 },
-  { key: "是否收費", width: 10 },
-  { key: "收件人/電話/地址", width: 24 },
+  { key: "項目啟動編碼", group: "upper" },
+  { key: "立項時間", group: "upper" },
+  { key: "市場", group: "upper" },
+  { key: "生意需求單(連結)", group: "sheet" },
+  { key: "生意需求單號", group: "sheet" },
+  { key: "終端客戶", group: "sheet" },
+  { key: "申請人", group: "sheet" },
+  { key: "申請日期", group: "sheet" },
+  { key: "產業", group: "sheet" },
+  { key: "產品型號", group: "sheet" },
+  { key: "產品系列", group: "sheet" },
+  { key: "IP等級", group: "sheet" },
+  { key: "額定轉速", group: "sheet" },
+  { key: "樣品數量", group: "sheet" },
+  { key: "是否收費", group: "sheet" },
+  { key: "收件人/電話/地址", group: "sheet" },
 ];
+
+// 計算文字顯示寬度（CJK 字元算 2 單位）
+function textWidth(text) {
+  if (!text) return 0;
+  const str = String(text);
+  let w = 0;
+  for (const ch of str) {
+    w += ch.charCodeAt(0) > 0x2e80 ? 2.2 : 1;
+  }
+  return w;
+}
 
 async function writeExcel(filepath, rows) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("生意需求流程表");
 
-  // Row 1: 群組標題
-  sheet.mergeCells("A1:C1");
+  // Row 1: 群組標題（動態計算上層/表單內的範圍）
+  const upperEnd = COLUMNS.filter((c) => c.group === "upper").length; // 上層佔幾欄
+  const lastColLetter = String.fromCharCode(64 + COLUMNS.length); // 總欄數對應字母
+  sheet.mergeCells(`A1:${String.fromCharCode(64 + upperEnd)}1`);
   sheet.getCell("A1").value = "上層";
   sheet.getCell("A1").font = { bold: true };
   sheet.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2EFDA" } };
-  sheet.mergeCells("D1:L1");
-  sheet.getCell("D1").value = "表單內";
-  sheet.getCell("D1").font = { bold: true };
-  sheet.getCell("D1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD9E1F2" } };
+  sheet.mergeCells(`${String.fromCharCode(65 + upperEnd)}1:${lastColLetter}1`);
+  const sheetCell = sheet.getCell(`${String.fromCharCode(65 + upperEnd)}1`);
+  sheetCell.value = "表單內";
+  sheetCell.font = { bold: true };
+  sheetCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD9E1F2" } };
 
   // Row 2: 欄位標題
-  sheet.columns = COLUMNS.map((c) => ({ header: "", key: c.key, width: c.width }));
+  sheet.columns = COLUMNS.map((c) => ({ header: "", key: c.key, width: 10 }));
   const headerRow = sheet.getRow(2);
   COLUMNS.forEach((col, i) => {
     const cell = headerRow.getCell(i + 1);
@@ -208,6 +273,21 @@ async function writeExcel(filepath, rows) {
     from: { row: 2, column: 1 },
     to: { row: 2, column: COLUMNS.length },
   };
+
+  // 自適應欄寬
+  sheet.columns.forEach((col, colIndex) => {
+    let maxW = textWidth(COLUMNS[colIndex].key); // 標題寬度
+    sheet.eachRow((row, rowNum) => {
+      if (rowNum <= 1) return; // 跳過群組標題列
+      const cell = row.getCell(colIndex + 1);
+      const val = cell.value;
+      let text = "";
+      if (val && typeof val === "object" && val.text) text = val.text;
+      else if (val != null) text = String(val);
+      maxW = Math.max(maxW, textWidth(text));
+    });
+    col.width = Math.min(Math.max(maxW + 2, 6), 40);
+  });
 
   await workbook.xlsx.writeFile(filepath);
 }
@@ -281,6 +361,7 @@ async function main() {
     let sheetData = {
       生意需求单号: "", 终端客户: "", 申请人: "", 产业: "",
       产品型号: "", 样品数量: "", 是否收费: "", "收件人/电话/地址": "",
+      申请日期: "", 产品系列: "", IP等级: "", 额定转速: "",
     };
 
     if (sheetToken) {
@@ -301,8 +382,12 @@ async function main() {
       "生意需求單號": s2t(sheetData.生意需求单号),
       "終端客戶": s2t(sheetData.终端客户),
       "申請人": s2t(sheetData.申请人),
+      "申請日期": sheetData.申请日期,
       "產業": s2t(sheetData.产业),
       "產品型號": s2t(sheetData.产品型号),
+      "產品系列": s2t(sheetData.产品系列),
+      "IP等級": s2t(sheetData.IP等级),
+      "額定轉速": sheetData.额定转速,
       "樣品數量": sheetData.样品数量,
       "是否收費": sheetData.是否收费,
       "收件人/電話/地址": s2t(sheetData["收件人/电话/地址"]),
