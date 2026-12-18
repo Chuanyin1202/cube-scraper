@@ -66,20 +66,23 @@ async function fetchAllRecords(token) {
   return allRecords;
 }
 
-// ─── Sheet: 偵測表單格式（v1 舊版 / v2026 新版） ───
+// ─── Sheet: 偵測表單格式（v1 舊版 / v2026 新版 / v2026b 2026-11 起的版本） ───
 async function detectSheetFormat(token, sheetToken) {
   const headers = { Authorization: `Bearer ${token}` };
   try {
     const resp = await fetch(
-      `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("PHwpV0!A1:A1")}`,
+      `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("PHwpV0!A1:W23")}`,
       { headers }
     );
     const json = await resp.json();
-    if (json.code === 0 && json.data?.valueRange?.values?.[0]?.[0]) {
-      const val = json.data.valueRange.values[0][0];
-      const text = typeof val === "object" ? JSON.stringify(val) : String(val);
-      if (text.includes("2026")) return "v2026";
-    }
+    const rows = json.code === 0 ? json.data?.valueRange?.values || [] : [];
+    // v2026b 的 A1 不再含「2026」，改以 W23 的「样需数量」標題辨識
+    const w23 = cellStr(rows[22]?.[22]);
+    const val = rows[0]?.[0];
+    const a1 = val == null ? "" : typeof val === "object" ? JSON.stringify(val) : String(val);
+    const format = w23.includes("样需数量") ? "v2026b" : a1.includes("2026") ? "v2026" : "v1";
+    console.log(`    版面=${format}`);
+    return format;
   } catch {}
   return "v1";
 }
@@ -126,7 +129,28 @@ async function readSheetData(token, sheetToken) {
       }
     }
 
-    if (format === "v2026") {
+    if (format === "v2026b") {
+      // 2026-11 起的版本主表: PHwpV0 Row 22-34（列下移、值欄移到 G / AA）
+      const mainResp = await fetch(
+        `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("PHwpV0!A22:AA34")}`,
+        { headers }
+      );
+      const mainJson = await mainResp.json();
+      if (mainJson.code === 0 && mainJson.data?.valueRange?.values) {
+        const rows = mainJson.data.valueRange.values;
+        // Row 22 (index 0): Col AA(26) = IP等级
+        if (rows[0]) result.IP等级 = cellStr(rows[0][26]);
+        // Row 23 (index 1): Col AA(26) = 样品数量
+        if (rows[1]) result.样品数量 = cellStr(rows[1][26]);
+        // Row 26 (index 4): Col AA(26) = 是否收费, Col G(6) = 收件人
+        if (rows[4]) {
+          result.是否收费 = cellStr(rows[4][26]);
+          result["收件人/电话/地址"] = cellStr(rows[4][6]);
+        }
+        // Row 34 (index 12): Col G(6) = 额定转速
+        if (rows[12]) result.额定转速 = cellStr(rows[12][6]);
+      }
+    } else if (format === "v2026") {
       // 新格式主表: PHwpV0 Row 13-20
       const mainResp = await fetch(
         `${FEISHU_BASE}/sheets/v2/spreadsheets/${sheetToken}/values/${encodeURIComponent("PHwpV0!A13:Q20")}`,
@@ -175,7 +199,9 @@ async function readSheetData(token, sheetToken) {
 function cellStr(val) {
   if (val == null) return "";
   if (typeof val === "number") return String(val);
-  if (typeof val === "object" && val.text) return val.text;
+  // 多段格式文字（含連結、@提及）回傳為段落陣列，需串接各段文字
+  if (Array.isArray(val)) return val.map((seg) => seg?.text ?? "").join("").trim();
+  if (typeof val === "object") return String(val.text ?? "").trim();
   return String(val).trim();
 }
 

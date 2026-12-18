@@ -11,9 +11,14 @@ on:
         required: true
         # 01-2026-12-074, 01-2026-12-061（新版空白）, 01-2026-09-058_A（正常對照）, 01-2026-10-111_B（收件人 [object Object]）
         default: "KVxbs6MOUhEpzZtsmgZcMTDcnop,KGQfstZREhSqGWt70excM5vFnwd,OhFVsny5ChV4ejtSetdcJSOingf,CA0IsHs8mhMSQstM4Q0cj4ZWnJc"
+      verify:
+        description: "改跑完整爬蟲驗證（不寄信）"
+        type: boolean
+        default: false
 
 jobs:
   diag:
+    if: ${{ !inputs.verify }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-node@v4
@@ -76,4 +81,40 @@ jobs:
               console.log(`  ${col(ci)}${ri + 1}: ${show(v)}`);
             }));
           }
+          EOF
+
+  verify:
+    # 在修正分支上跑完整爬蟲（不寄信、不上傳 Excel），只印各欄空白統計與版面分布，不印個資
+    if: ${{ inputs.verify }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - name: 執行爬蟲（無寄信設定）
+        env:
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          FEISHU_MARKET: ${{ secrets.FEISHU_MARKET || '台湾' }}
+        run: node scraper.mjs | tee run.log | grep -vE '^\s+\[' ; echo "版面分布:"; grep -oE '版面=\w+' run.log | sort | uniq -c
+      - name: 各欄空白統計
+        run: |
+          node --input-type=module <<'EOF'
+          import ExcelJS from "exceljs";
+          import { readdirSync } from "fs";
+          const f = readdirSync("output").find((n) => /_\d{4}-\d{2}-\d{2}\.xlsx$/.test(n));
+          const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile("output/" + f);
+          const s = wb.worksheets[0]; const hdr = s.getRow(2).values.slice(1);
+          const rows = []; s.eachRow((r, n) => { if (n > 2) rows.push(r.values.slice(1)); });
+          const txt = (v) => String(v?.text ?? v ?? "");
+          console.log("總筆數", rows.length);
+          hdr.forEach((h, i) => console.log(h, "空白", rows.filter((r) => !txt(r[i])).length, "objObj", rows.filter((r) => txt(r[i]).includes("[object")).length));
+          const cols = ["IP等級", "額定轉速", "樣品數量", "是否收費", "收件人/電話/地址"].map((k) => hdr.indexOf(k));
+          const byM = {};
+          rows.forEach((r) => { const m = String(r[1]).slice(0, 7); byM[m] ??= { 筆數: 0, IP: 0, 轉速: 0, 數量: 0, 收費: 0, 收件: 0 };
+            byM[m].筆數++; ["IP", "轉速", "數量", "收費", "收件"].forEach((k, j) => { if (!txt(r[cols[j]])) byM[m][k]++; }); });
+          console.log("各月份空白數（2026-09 起）");
+          Object.entries(byM).filter(([m]) => m >= "2026-09").forEach(([m, v]) => console.log(m, JSON.stringify(v)));
           EOF
