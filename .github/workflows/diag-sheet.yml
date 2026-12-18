@@ -1,0 +1,79 @@
+name: 診斷生意需求單版面（臨時）
+
+# 臨時診斷用：唯讀列出指定需求單 PHwpV0 的版面，查完即刪除此檔。
+# repo 為 public，log 公開可見：欄位標題照印，其餘值只印型別與長度，不印客戶個資。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tokens:
+        description: "需求單 sheet token，逗號分隔"
+        required: true
+        # 01-2026-12-074, 01-2026-12-061（新版空白）, 01-2026-09-058_A（正常對照）, 01-2026-10-111_B（收件人 [object Object]）
+        default: "KVxbs6MOUhEpzZtsmgZcMTDcnop,KGQfstZREhSqGWt70excM5vFnwd,OhFVsny5ChV4ejtSetdcJSOingf,CA0IsHs8mhMSQstM4Q0cj4ZWnJc"
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 列出版面
+        env:
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          TOKENS: ${{ inputs.tokens }}
+        run: |
+          node --input-type=module <<'EOF'
+          const BASE = "https://open.feishu.cn/open-apis";
+          const auth = await (await fetch(`${BASE}/auth/v3/tenant_access_token/internal`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ app_id: process.env.FEISHU_APP_ID, app_secret: process.env.FEISHU_APP_SECRET }),
+          })).json();
+          if (auth.code !== 0) throw new Error("認證失敗: " + auth.msg);
+          const H = { Authorization: `Bearer ${auth.tenant_access_token}` };
+          const get = async (p) => (await fetch(BASE + p, { headers: H })).json();
+
+          // 表單欄位標題關鍵字：含這些字的格子照印，其餘遮罩
+          const LABEL = /样品|樣品|数量|數量|收费|收費|收件|电话|電話|地址|防护|防護|IP等|转速|轉速|额定|額定|申请|申請|日期|产品|產品|型号|型號|系列|客户|客戶|产业|產業|规格|規格|电压|電壓|电流|電流|风量|風量|风压|風壓|噪音|尺寸|寿命|壽命|备注|備註|是否|需求|版本|2026|生意|项目|項目|说明|說明|要求|测试|測試|交期|用途/;
+          const ENUM = /^(是|否|收|NA|N\/A|IP\d{2})$/i;
+          const col = (i) => { let s = ""; i++; while (i) { s = String.fromCharCode(65 + (i - 1) % 26) + s; i = Math.floor((i - 1) / 26); } return s; };
+          const show = (v) => {
+            if (typeof v === "number") return Math.abs(v) < 1e6 ? `數字 ${v}` : "‹長數字›";
+            if (Array.isArray(v)) {
+              const kinds = v.map((s) => s && typeof s === "object" ? Object.keys(s).sort().join("+") : typeof s);
+              const text = v.map((s) => s?.text ?? "").join("");
+              return `陣列[${v.length}段: ${kinds.join(" | ")}] ` + show(text);
+            }
+            if (typeof v === "object") return `物件{${Object.keys(v).sort().join(",")}} ` + show(v.text ?? "");
+            const t = String(v).trim();
+            if (!t) return "‹空字串›";
+            if (ENUM.test(t)) return JSON.stringify(t);
+            if (LABEL.test(t)) {
+              // 標題與值同格時（如「收件人：xxx」）只留冒號前的標題
+              const m = t.match(/^([^:：\n]*)[:：\n]([\s\S]*)$/);
+              const head = m ? m[1] : t;
+              if (head.length > 20 || /\d{5,}/.test(head)) return `‹含標題字的文字 ${t.length} 字›`;
+              return JSON.stringify(head) + (m && m[2].trim() ? ` + ‹後接 ${m[2].trim().length} 字›` : "");
+            }
+            return `‹文字 ${t.length} 字›`;
+          };
+
+          for (const tok of process.env.TOKENS.split(",").map((s) => s.trim()).filter(Boolean)) {
+            console.log(`\n========== ${tok.slice(0, 6)}… ==========`);
+            const meta = await get(`/sheets/v3/spreadsheets/${tok}/sheets/query`);
+            if (meta.code !== 0) { console.log("取分頁失敗:", meta.code, meta.msg); continue; }
+            for (const s of meta.data.sheets) {
+              console.log(`分頁 id=${s.sheet_id} index=${s.index} hidden=${s.hidden} 列×欄=${s.grid_properties?.row_count}×${s.grid_properties?.column_count}`);
+            }
+            const r = await get(`/sheets/v2/spreadsheets/${tok}/values/${encodeURIComponent("PHwpV0!A1:AH40")}`);
+            if (r.code !== 0) { console.log("讀 PHwpV0 失敗:", r.code, r.msg); continue; }
+            const rows = r.data.valueRange.values || [];
+            rows.forEach((row, ri) => (row || []).forEach((v, ci) => {
+              if (v == null || v === "") return;
+              console.log(`  ${col(ci)}${ri + 1}: ${show(v)}`);
+            }));
+          }
+          EOF
